@@ -1,0 +1,221 @@
+// Caller provides prevalidated character identifiers and a private staging folder.
+try { Plugins.link("layerExSave.dll"); } catch(e) {}
+var OUT_DIR = __OUT_DIR__;
+var errLines = [];
+function SaveArray(path, arr) { arr.save(path); }
+function Err(name, msg) { errLines.add(name + "\t" + msg); }
+function ErrorMessage(e) {
+    try { if (e.message !== void && e.message != "") return e.message; } catch(ex) {}
+    return "" + e;
+}
+function FilePart(value) {
+    if (value === void) throw "missing file name";
+    var s = (string)value;
+    if (s == "" || s.length > 150 || /^[. ]|[. ]$/.test(s)) throw "unsafe file name";
+    if (/[\\:\/<>*?"|\x00-\x1f]/.test(s)) throw "unsafe file name";
+    if (/^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/i.test(s)) throw "reserved file name";
+    return s;
+}
+function Exists(path) {
+    try { return Storages.isExistentStorage(path); } catch(e) {}
+    return false;
+}
+function V(obj, key, defval) {
+    try {
+        if (obj[key] !== void) return obj[key];
+    } catch(e) {}
+    return defval;
+}
+function AddListLines(lines, prefix, list) {
+    try {
+        for (var i = 0; i < list.count; i++) {
+            lines.add(prefix + list[i]);
+        }
+    } catch(e) {}
+}
+function DictKeys(obj) {
+    try { return Scripts.getObjectKeys(obj); } catch(e) {}
+    try {
+        var flat = [];
+        flat.assign(obj);
+        var keys = [];
+        for (var i = 0; i < flat.count; i += 2) keys.add(flat[i]);
+        return keys;
+    } catch(e2) {}
+    return [];
+}
+function SaveInfo(info, outPath) {
+    var lines = [];
+    AddListLines(lines, "common\t", info.commons);
+
+    try {
+        var vkeys = DictKeys(info.variables);
+        for (var vi = 0; vi < vkeys.count; vi++) {
+            var vk = vkeys[vi];
+            lines.add("var\t" + vk + "\t" + info.variables[vk]);
+        }
+    } catch(e) {}
+
+    var dkeys = DictKeys(info.dressMap);
+    for (var di = 0; di < dkeys.count; di++) {
+        var dname = dkeys[di];
+        var dinfo = info.dressMap[dname];
+        try {
+            var baseList = dinfo.baseList;
+            for (var bi = 0; bi < baseList.count; bi++) {
+                lines.add("dress\t" + dname + "\tbase\t" + baseList[bi]);
+            }
+        } catch(e1) {}
+        try {
+            var pkeys = DictKeys(dinfo.poseMap);
+            for (var pi = 0; pi < pkeys.count; pi++) {
+                var pname = pkeys[pi];
+                var pinfo = dinfo.poseMap[pname];
+                var facefolder = "";
+                try { if (pinfo.facefolder !== void) facefolder = pinfo.facefolder; } catch(e2) {}
+                var plist = pinfo.list;
+                for (var li = 0; li < plist.count; li++) {
+                    lines.add("dress\t" + dname + "\tdiff\t" + pname + "\t" + plist[li] + "\t" + facefolder);
+                }
+            }
+        } catch(e3) {}
+    }
+
+    var fkeys = DictKeys(info.faceMap);
+    for (var fi = 0; fi < fkeys.count; fi++) {
+        var fname = fkeys[fi];
+        var finfo = info.faceMap[fname];
+        try {
+            var flist = finfo.baseList;
+            for (var fli = 0; fli < flist.count; fli++) {
+                var fbase = flist[fli];
+                var key = fname;
+                try { if (fbase.target !== void && fbase.target != "") key += fbase.target; } catch(e4) {}
+                var cond = "";
+                try { if (fbase.cond !== void) cond = fbase.cond; } catch(e5) {}
+                lines.add("face\t" + key + "\tbase\t" + fbase.name + "\t" + cond);
+            }
+        } catch(e6) {}
+    }
+
+    SaveArray(outPath, lines);
+}
+function NodeLine(kind, n) {
+    var groupId = "";
+    try { if (n.group_layer_id !== void) groupId = n.group_layer_id; } catch(e) {}
+    var layerFilename = "";
+    try { if (n.layerFilename !== void) layerFilename = n.layerFilename; } catch(e2) {}
+    return kind + "\t" +
+        V(n, "name", "") + "\t" +
+        V(n, "left", 0) + "\t" +
+        V(n, "top", 0) + "\t" +
+        V(n, "width", 0) + "\t" +
+        V(n, "height", 0) + "\t0\t" +
+        V(n, "opacity", 255) + "\t" +
+        (V(n, "visible", false) ? "1" : "0") + "\t" +
+        V(n, "layer_id", "") + "\t" +
+        groupId + "\t" +
+        layerFilename + "\t";
+}
+function SaveLayerTable(pi, outPath) {
+    var lines = [];
+    lines.add("\t\t\t\t" + pi.pageWidth + "\t" + pi.pageHeight + "\t\t\t\t\t\t\t");
+    for (var li = 0; li < pi.layers.count; li++) lines.add(NodeLine("0", pi.layers[li]));
+    for (var gi = 0; gi < pi.groups.count; gi++) lines.add(NodeLine("2", pi.groups[gi]));
+    SaveArray(outPath, lines);
+}
+
+function ExportRawLayers(pi, outDir) {
+    for (var li = 0; li < pi.layers.count; li++) {
+        var lay = void;
+        var layerName = pi.layers[li].layerFilename;
+        try {
+            var out = outDir + "/" + FilePart(layerName) + ".png";
+            if (Exists(out)) continue;
+            lay = new Layer(kag, kag.poolLayer);
+            lay.loadImages(layerName);
+            try { lay.saveLayerImagePng(out); }
+            catch(unsupported) { lay.saveLayerImage(out); }
+        } catch(e) {
+            Err(layerName, ErrorMessage(e));
+        }
+        try { if (lay !== void) lay.finalize(); } catch(e2) {}
+    }
+}
+function FirstKey(obj) {
+    var keys = DictKeys(obj);
+    if (keys.count > 0) return keys[0];
+    return void;
+}
+function SelectInfoImage(si, info) {
+    var dress = FirstKey(info.dressMap);
+    if (dress === void) throw "no dress";
+    var pose = FirstKey(info.dressMap[dress].poseMap);
+    if (pose === void) throw "no pose";
+    var face = FirstKey(info.faceMap);
+    if (face === void) throw "no face";
+    si.setDress(dress);
+    si.setPose(pose);
+    si.setFace(face);
+    var storage = "";
+    try { storage = info.baseInfo.filename; } catch(ignored) {}
+    if (storage === void || storage == "" || V(si, "initStandLayer", void) === void) {
+        si.base = info.base;
+        si.setDress(dress); si.setPose(pose); si.setFace(face);
+        si.updateImage(%[zresolution:100]);
+        if (si.standlayer !== void && si.standlayer.psdinfo !== void) return si.standlayer.psdinfo;
+        throw "legacy engine: no StandImage.standlayer.psdinfo";
+    }
+    si.initStandLayer();
+    si.updateImage();
+    si.selectImage();
+    var imgs = si.standlayer._images;
+    for (var i = 0; i < imgs.count; i++) {
+        try {
+            var pi = imgs[i].psdinfo;
+            if (pi !== void) {
+                if (pi.storage == storage + ".pbd" || pi.storage == storage) return pi;
+            }
+        } catch(e) {}
+    }
+    if (imgs.count == 1 && imgs[0].psdinfo !== void) return imgs[0].psdinfo;
+    throw "no psdinfo image";
+}
+
+
+var charLines = __CHAR_ROWS__;
+var inventory = ["character\tstand_file\tbase\tstatus"];
+for (var ci = 0; ci < charLines.count; ci++) {
+    var charName = charLines[ci][0];
+    var standFile = charLines[ci][1];
+    var charDir = OUT_DIR + "/" + charName;
+    try {
+        var si = new StandImage(kag, standFile);
+        if (!si.chstandinfo.list.count) throw "no image bases";
+        for (var bi = 0; bi < si.chstandinfo.list.count; bi++) {
+            var info = si.chstandinfo.list[bi];
+            var base = info.base;
+            try {
+                var prefix = charDir + "/" + FilePart(base);
+                var pi = SelectInfoImage(si, info);
+                if (Exists(prefix + ".txt") || Exists(prefix + "_info.txt")) throw "duplicate base";
+                SaveLayerTable(pi, prefix + ".txt");
+                SaveInfo(info, prefix + "_info.txt");
+                var oldCount = errLines.count;
+                ExportRawLayers(pi, charDir);
+                inventory.add(charName + "\t" + standFile + "\t" + base +
+                              (oldCount == errLines.count ? "\tok" : "\tpartial"));
+            } catch(e3) {
+                inventory.add(charName + "\t" + standFile + "\t" + base + "\tfailed");
+                Err(charName + "/" + base, ErrorMessage(e3));
+            }
+        }
+    } catch(e5) {
+        inventory.add(charName + "\t" + standFile + "\t\tfailed");
+        Err(charName, ErrorMessage(e5));
+    }
+}
+SaveArray(__INVENTORY_FILE__, inventory);
+errLines.add("::YOLK_END::");
+SaveArray(__ERR_FILE__, errLines);
+System.exit(0);
