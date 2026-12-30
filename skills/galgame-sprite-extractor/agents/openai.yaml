@@ -1,0 +1,4 @@
+interface:
+  display_name: "YolkSprite · 蛋黄立绘助手"
+  short_description: "Scan and extract GALGAME character sprites by name"
+  default_prompt: "请使用 $galgame-sprite-extractor 帮我扫描游戏里的角色立绘，按人物挑选和提取。"
